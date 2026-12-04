@@ -5,21 +5,39 @@
 
 This document describes the proposed architecture of the Cloud-Integrated Honeypot and Digital Forensics System.
 
-The architecture defines the main system components, their responsibilities, and the interactions between them.
+The architecture defines the main system components, their responsibilities, and the interactions between the Honeypot infrastructure, evidence acquisition services, digital forensic processing modules, storage services, and investigator interface.
 
-The platform combines cloud infrastructure, Honeypot technology, automated forensic processing, database management, and cloud evidence storage.
+The platform combines cloud infrastructure, Cowrie Honeypot technology, automated evidence collection, Python-based forensic processing, structured data storage, and cloud evidence archiving.
+
+The main objective is to establish a modular system capable of capturing suspicious network interactions, preserving the resulting digital evidence, processing collected artifacts, reconstructing attack activity, and presenting investigation results through a centralized web application.
+
+This document describes the intended architecture. The infrastructure and software components will be implemented and validated progressively during the project.
 
 ## 2. Architecture Overview
 
 The proposed system follows a modular architecture composed of five main layers:
 
-1. Cloud Infrastructure Layer
-2. Honeypot Layer
-3. Digital Evidence Processing Layer
-4. Data Storage Layer
-5. Application and Presentation Layer
+1. **Cloud Infrastructure Layer**
+2. **Honeypot Layer**
+3. **Digital Evidence Acquisition and Processing Layer**
+4. **Data Storage Layer**
+5. **Application and Presentation Layer**
 
-Each layer has a specific responsibility and communicates with other components to support the complete forensic investigation workflow.
+Each layer has a specific responsibility and communicates with the other components to support the complete forensic investigation workflow.
+
+The architecture also incorporates cross-cutting security and evidence-integrity controls to protect collected information throughout its lifecycle.
+
+### 2.1 Architectural Principles
+
+The system is designed around the following principles:
+
+- **Modularity:** Each component performs a clearly defined function.
+- **Separation of Concerns:** Evidence acquisition, processing, storage, analysis, and presentation are handled by separate components.
+- **Evidence Preservation:** Original acquired evidence is kept separate from the working copies used for analysis.
+- **Integrity Verification:** SHA-256 hashing is used to detect changes to collected evidence.
+- **Controlled Access:** Access to the Honeypot infrastructure, cloud resources, and preserved evidence is restricted.
+- **Traceability:** Evidence collection, transfer, verification, and access activities are documented.
+- **Maintainability:** Individual modules can be developed, tested, and improved independently.
 
 ## 3. System Components
 
@@ -29,248 +47,550 @@ Each layer has a specific responsibility and communicates with other components 
 
 This layer provides the cloud environment in which the Honeypot operates.
 
-Main component:
+The initial deployment is planned around an Amazon EC2 instance running Ubuntu Server 24.04 LTS.
 
-- **Amazon EC2:** Hosts the Ubuntu Server instance running Cowrie and the required collection services.
+**Main component:**
 
-Responsibilities:
+- **Amazon EC2:** Provides the virtual computing environment hosting Cowrie and the required evidence collection services.
 
-- Provide the computing environment.
-- Maintain network connectivity.
-- Apply security restrictions.
-- Support remote administration.
+**Responsibilities:**
+
+- Provide the computing environment for the Honeypot.
+- Maintain the required network connectivity.
+- Apply network access restrictions through AWS Security Groups.
+- Support controlled remote administration.
+- Provide access to the required AWS services through appropriately restricted IAM permissions.
+- Isolate Honeypot services from sensitive internal resources.
+
+Administrative access must remain separate from attacker-facing SSH and Telnet services.
 
 ### 3.2 Honeypot Layer
 
 **Technology:** Cowrie
 
-Cowrie is a medium-interaction SSH and Telnet Honeypot designed to record suspicious interactions.
+Cowrie is a medium-interaction SSH and Telnet Honeypot designed to record suspicious interactions with simulated services.
 
-Responsibilities:
+It provides a controlled environment in which remote users can interact with a simulated shell without receiving direct access to the underlying host operating system.
+
+**Responsibilities:**
 
 - Simulate a Linux shell environment.
 - Capture authentication attempts.
 - Record commands entered during sessions.
-- Generate JSON event logs.
-- Record TTY session activity.
-- Manage files downloaded or uploaded through supported interactions.
+- Generate structured JSON audit events.
+- Record interactive TTY session activity.
+- Store files transferred from attackers through supported interactions.
+- Provide session information for subsequent forensic investigation.
 
-The collected information provides the raw material for subsequent forensic analysis.
+The main evidence sources generated by Cowrie include:
 
-### 3.3 Digital Evidence Processing Layer
+| Evidence Type | Description | Expected Location |
+|---|---|---|
+| JSON Audit Logs | Structured events describing Honeypot activity | `var/log/cowrie/cowrie.json` |
+| TTY Session Recordings | Recorded interactive session activity | `var/lib/cowrie/tty/` |
+| Captured Files | Files transferred from attackers through supported interactions | `var/lib/cowrie/downloads/` |
+
+These artifacts provide the primary data sources for the Digital Forensics Engine.
+
+### 3.3 Digital Evidence Acquisition and Processing Layer
 
 **Technology:** Python
 
-This layer contains the Digital Forensics Engine, responsible for processing and analyzing evidence collected from Cowrie.
+This layer contains the Python-based Digital Forensics Engine.
 
-It consists of the following modules:
+Its responsibility is to acquire evidence from Cowrie, preserve its integrity, extract relevant information, normalize collected events, and perform forensic analysis.
 
-#### 3.3.1 Collector
+The engine is organized into the following modules.
 
-- Collect Cowrie JSON logs.
+#### 3.3.1 Collector Module
+
+The Collector is responsible for acquiring evidence generated by Cowrie.
+
+**Responsibilities:**
+
+- Identify the available Cowrie evidence sources.
+- Collect JSON audit logs.
 - Retrieve TTY session recordings.
-- Identify captured files.
-- Prepare evidence for processing.
+- Collect captured files.
+- Associate acquired artifacts with their source and collection context.
+- Record collection timestamps and relevant metadata.
+- Prepare the acquired evidence for integrity verification.
 
-#### 3.3.2 Parser
+The Collector must use a consistent acquisition method for files that may still be actively written, such as Cowrie's current JSON log.
 
-- Read and parse JSON event records.
+Collection boundaries and timestamps must be documented so that the acquired dataset can be identified and reproduced.
+
+The Collector must not modify the acquired evidence during subsequent processing.
+
+#### 3.3.2 Integrity Module
+
+The Integrity Module is responsible for calculating and verifying evidence hashes.
+
+**Technology:** SHA-256
+
+**Responsibilities:**
+
+- Calculate SHA-256 hashes immediately after evidence acquisition.
+- Generate a hash manifest containing the associated evidence metadata.
+- Record evidence identifiers, filenames, file sizes, collection timestamps, and hash values.
+- Verify evidence integrity after transfer to cloud storage.
+- Verify evidence integrity before forensic examination.
+- Maintain records of relevant evidence-handling operations.
+
+The integrity process follows this general sequence:
+
+1. The Collector acquires the evidence.
+2. The Integrity Module calculates its SHA-256 hash.
+3. The system generates a corresponding hash manifest.
+4. The acquired evidence and manifest are archived in Amazon S3.
+5. The system verifies the transferred evidence against its recorded hash.
+6. Controlled working copies are prepared for forensic examination.
+
+The preserved evidence master must not be modified by the parsing or analysis modules.
+
+SHA-256 verification helps detect changes to evidence after acquisition. It does not, by itself, prove the authenticity of the original source or replace proper evidence-handling documentation.
+
+#### 3.3.3 Parser Module
+
+The Parser is responsible for extracting relevant information from the acquired evidence working copies.
+
+**Responsibilities:**
+
+- Read and parse Cowrie JSON event records.
 - Extract relevant event attributes.
-- Handle malformed or incomplete records.
+- Associate events with their corresponding Honeypot sessions when identifiers are available.
+- Handle malformed or incomplete JSON records.
+- Identify references to associated TTY recordings and captured files.
+- Support format-specific examination of collected artifacts where required.
 
-#### 3.3.3 Normalizer
+JSON event records, TTY recordings, and captured files must be handled according to their respective formats. TTY recordings and captured files are not treated as JSON event records.
 
-- Convert collected events into a consistent data structure.
-- Standardize timestamps and event attributes.
-- Prepare records for database storage and analysis.
+The Parser prepares the extracted information for normalization.
 
-#### 3.3.4 Integrity Module
+#### 3.3.4 Normalizer Module
 
-- Calculate SHA-256 hashes.
-- Record evidence metadata.
-- Verify evidence integrity against previously recorded hashes.
+The Normalizer converts extracted event information into a consistent data structure.
+
+**Responsibilities:**
+
+- Standardize event attributes.
+- Normalize timestamps to UTC while retaining original timestamp information where available.
+- Standardize relevant IP addresses, session identifiers, and event types.
+- Handle missing or optional event attributes.
+- Prepare records for structured database storage.
+- Maintain associations between normalized events and their source evidence.
+
+The normalized records provide a consistent foundation for subsequent forensic analysis.
 
 #### 3.3.5 Timeline Module
 
-- Organize recorded events chronologically.
-- Associate related activities with their Honeypot sessions.
-- Reconstruct attack activity timelines.
+The Timeline Module reconstructs chronological Honeypot activity.
+
+**Responsibilities:**
+
+- Organize normalized events chronologically.
+- Associate related events with their corresponding sessions.
+- Identify the sequence of recorded authentication attempts and commands.
+- Reconstruct recorded attacker interactions.
+- Highlight gaps, incomplete records, and timestamp inconsistencies where identifiable.
+
+The resulting timelines help investigators understand the chronological progression of suspicious activity.
 
 #### 3.3.6 IOC Extraction Module
 
-- Extract relevant IP addresses.
+The IOC Extraction Module identifies potentially relevant Indicators of Compromise (IOCs) from the processed information.
+
+**Responsibilities:**
+
+- Extract recorded source IP addresses.
 - Identify suspicious domains and URLs when available.
-- Identify file hashes.
-- Extract other relevant indicators from recorded interactions.
+- Extract file hashes.
+- Identify relevant filenames and file-related indicators.
+- Associate extracted indicators with their corresponding events or sessions.
+- Store extracted indicators for subsequent investigation.
+
+Extracted indicators are candidates for investigation and should not automatically be considered confirmed malicious activity.
 
 ### 3.4 Data Storage Layer
 
-This layer is responsible for storing structured forensic records and original digital evidence.
+This layer stores structured forensic records, preserved evidence, and generated investigation reports.
 
-**SQLite Database**
+The architecture uses two separate storage technologies.
 
-Used to store:
+#### 3.4.1 SQLite Database
 
-- Processed events.
+**Technology:** SQLite
+
+SQLite is intended to store structured information generated and used by the Digital Forensics Engine.
+
+**Information stored includes:**
+
+- Normalized Honeypot events.
 - Session information.
-- Extracted indicators.
-- Evidence metadata.
-- SHA-256 hashes.
-- Investigation records.
+- Reconstructed attack timelines.
+- Extracted Indicators of Compromise.
+- Evidence identifiers and metadata.
+- SHA-256 hash values.
+- Evidence verification results.
+- Evidence-handling and transfer records.
+- Investigation information.
+- Generated report metadata.
 
-**Amazon S3**
+The database provides the structured information required by the investigator dashboard and reporting functionality.
 
-Used to store:
+#### 3.4.2 Amazon S3
 
-- Original JSON log files.
-- TTY session recordings.
-- Captured files.
-- Evidence manifests.
-- Generated investigation reports.
+**Technology:** Amazon Simple Storage Service (Amazon S3)
 
-The original evidence should be preserved separately from the processed database records.
+Amazon S3 is intended to provide cloud storage for preserved evidence and generated investigation reports.
+
+**Information stored includes:**
+
+- Original acquired Cowrie JSON audit logs.
+- Original acquired TTY session recordings.
+- Original captured files.
+- Evidence hash manifests.
+- Generated PDF investigation reports.
+
+The S3 bucket must remain private and use restricted access permissions.
+
+The proposed storage configuration includes:
+
+- S3 Versioning to maintain object versions.
+- Server-side encryption to protect stored evidence.
+- Restricted IAM permissions for evidence access.
+- S3 Object Lock for evidence objects where applicable retention requirements have been defined.
+
+S3 Object Lock requires Versioning to be enabled. Appropriate retention periods or legal holds must also be configured when this protection is used.
+
+Original evidence stored in Amazon S3 must remain separate from the structured records stored in SQLite.
 
 ### 3.5 Application and Presentation Layer
 
+This layer provides the interface through which an investigator can access and examine forensic information.
+
+#### 3.5.1 Web Dashboard
+
 **Technology:** Flask
 
-The Flask web application provides the interface through which an investigator can access and examine forensic information.
+The Flask web application provides a centralized investigator interface.
 
-Main functionalities:
+**Main functionalities:**
 
 - Display collected Honeypot events.
 - View session information.
-- Explore attack timelines.
-- Examine extracted IOCs.
-- Review evidence integrity information.
+- Explore reconstructed attack timelines.
+- Examine extracted Indicators of Compromise.
+- Review evidence metadata and integrity verification results.
 - Access investigation records.
-- Generate and view PDF reports.
+- Retrieve preserved evidence through controlled backend operations.
+- Initiate PDF investigation report generation.
+
+Access to evidence stored in S3 must be handled through authorized application-side operations. The dashboard must not expose the private S3 bucket or unrestricted storage credentials to the browser.
+
+#### 3.5.2 PDF Report Generation
+
+**Technology:** ReportLab
+
+ReportLab is intended to generate structured PDF forensic investigation reports.
+
+**Report contents may include:**
+
+- Investigation identification and scope.
+- Honeypot event summaries.
+- Relevant session information.
+- Reconstructed attack timelines.
+- Extracted Indicators of Compromise.
+- Evidence metadata.
+- SHA-256 hash information.
+- Evidence integrity verification results.
+- Investigation findings.
+
+Generated reports will be stored in Amazon S3 and associated with their corresponding investigation records in SQLite.
+
+### 3.6 Project Validation
+
+**Technology:** pytest
+
+Automated tests are intended to validate the reliability of the implemented components.
+
+**Testing objectives include:**
+
+- Evidence collection functionality.
+- SHA-256 hash calculation and verification.
+- JSON parsing.
+- Event normalization.
+- Timeline reconstruction.
+- IOC extraction.
+- Database operations.
+- Dashboard functionality.
+- PDF report generation.
+
+Project documentation and screenshots will provide supporting technical records of the configuration, implementation, and testing activities.
 
 ## 4. Data Flow
 
-The proposed data flow follows these stages:
+The proposed data flow follows the stages described below.
 
-1. Suspicious users interact with the Cowrie Honeypot.
+### 4.1 Honeypot Interaction and Evidence Generation
+
+1. External users establish SSH or Telnet interactions with the Cowrie Honeypot.
 2. Cowrie records authentication attempts, commands, session activity, and supported file transfers.
-3. Cowrie generates JSON logs, TTY recordings, and captured files.
-4. The Collector retrieves the generated evidence.
-5. The original evidence is preserved and its SHA-256 hash is calculated.
-6. The Parser extracts relevant information from the collected events.
-7. The Normalizer converts the extracted information into a consistent structure.
-8. Processed events and associated metadata are stored in SQLite.
-9. The Timeline Module reconstructs chronological activity.
-10. The IOC Module extracts relevant indicators.
-11. Original evidence and generated reports are stored in Amazon S3.
-12. The Flask dashboard presents the investigation results.
-13. The investigator can generate structured PDF reports.
+3. Cowrie generates JSON audit logs, TTY session recordings, and captured files.
+
+### 4.2 Evidence Acquisition and Preservation
+
+4. The Collector identifies and acquires the relevant Cowrie evidence.
+5. Collection metadata and evidence identifiers are recorded.
+6. The Integrity Module calculates SHA-256 hashes for the acquired evidence.
+7. A hash manifest is generated to associate the evidence files with their recorded metadata and hash values.
+8. The acquired evidence and hash manifest are archived in Amazon S3.
+9. The transferred evidence is verified against the recorded SHA-256 values.
+10. Controlled working copies are prepared from the acquired evidence for forensic examination. The preserved evidence master remains unchanged.
+
+### 4.3 Forensic Examination and Processing
+
+11. The Parser examines the working copies and extracts relevant information from Cowrie JSON records and associated artifacts.
+12. The Normalizer converts extracted event information into a consistent structure.
+13. Normalized event records are stored in the SQLite database.
+
+### 4.4 Forensic Analysis
+
+14. The Timeline Module uses the normalized event records to reconstruct chronological Honeypot activity.
+15. The IOC Extraction Module identifies potentially relevant indicators.
+16. Timeline results, extracted indicators, and associated analysis information are stored in SQLite.
+
+### 4.5 Investigation and Reporting
+
+17. The Flask dashboard retrieves structured forensic information from SQLite.
+18. Authorized evidence retrieval operations allow investigators to access preserved artifacts from Amazon S3.
+19. ReportLab generates PDF investigation reports using the available forensic records.
+20. Generated reports are archived in Amazon S3 and associated with their investigation records.
+
+Throughout these stages, relevant evidence collection, hashing, transfer, verification, access, and processing activities must be documented to support evidence traceability.
 
 ## 5. Logical Architecture Diagram
 
-The following diagram represents the main components and their relationships.
+The following diagram represents the proposed system architecture and the relationships between its main components.
 
-```mermaid
-flowchart TD
-    A["Suspicious Network Activity"] --> B["AWS EC2 - Ubuntu Server"]
-    B --> C["Cowrie Honeypot"]
-    
-    C --> D["JSON Event Logs"]
-    C --> E["TTY Recordings"]
-    C --> F["Captured Files"]
-    
-    D --> G["Evidence Collector"]
-    E --> G
-    F --> G
-    
-    G --> H["Evidence Preservation"]
-    H --> I["SHA-256 Integrity Verification"]
-    H --> J["Python Digital Forensics Engine"]
-    
-    J --> K["Parser"]
-    K --> L["Normalizer"]
-    L --> M["SQLite Database"]
-    
-    M --> N["Timeline Reconstruction"]
-    M --> O["IOC Extraction"]
-    
-    H --> P["Amazon S3"]
-    
-    N --> Q["Flask Web Dashboard"]
-    O --> Q
-    M --> Q
-    
-    Q --> R["PDF Investigation Reports"]
-    R --> P
-```
+![Cloud-Integrated Honeypot and Digital Forensics System Architecture](resources/system-architecture.svg)
+
+The editable Mermaid source is maintained separately:
+
+[System Architecture Diagram](diagrams/system-architecture.md)
+
+The Mermaid source and exported SVG should be kept synchronized whenever the architecture is modified.
 
 ## 6. Component Interaction
 
-The main component interactions are summarized below:
+The main component interactions are summarized below.
 
 | Source Component | Destination Component | Purpose |
 |---|---|---|
-| Network Activity | Cowrie | Generate Honeypot interactions |
-| Cowrie | Collector | Provide recorded evidence |
-| Collector | Integrity Module | Calculate evidence hashes |
-| Collector | Parser | Provide collected event records |
+| External Network Activity | Cowrie | Generate recorded Honeypot interactions |
+| Cowrie | Collector | Provide generated evidence artifacts |
+| Collector | Integrity Module | Provide acquired evidence for hashing |
+| Integrity Module | Amazon S3 | Archive acquired evidence and hash manifests |
+| Integrity Module | Parser | Provide controlled working copies for examination |
 | Parser | Normalizer | Transfer extracted event information |
-| Normalizer | SQLite | Store structured events |
-| SQLite | Timeline Module | Provide chronological event data |
-| SQLite | IOC Module | Provide data for indicator extraction |
-| Integrity Module | SQLite | Store evidence integrity metadata |
-| Collector | Amazon S3 | Preserve original evidence |
-| SQLite | Flask | Provide investigation records |
-| Timeline and IOC Modules | Flask | Provide analysis results |
-| Flask | Amazon S3 | Store generated reports |
+| Normalizer | SQLite | Store normalized event records |
+| SQLite | Timeline Module | Provide normalized events for timeline reconstruction |
+| SQLite | IOC Extraction Module | Provide event information for IOC extraction |
+| Timeline Module | SQLite | Store reconstructed timelines |
+| IOC Extraction Module | SQLite | Store extracted indicators |
+| Integrity Module | SQLite | Store evidence metadata and verification records |
+| SQLite | Flask Dashboard | Provide structured investigation information |
+| Flask Backend | Amazon S3 | Retrieve authorized evidence and archive generated reports |
+| Flask Dashboard | ReportLab | Initiate PDF investigation report generation |
+| pytest | Project Components | Validate implemented functionality |
 
-## 7. Security Considerations
+## 7. Forensic Standards and Methodology
 
-The architecture must incorporate appropriate security controls:
+The proposed architecture takes guidance from the following digital forensic references:
 
-- Restrict administrative SSH access to authorized IP addresses.
-- Run Cowrie under a dedicated non-root user.
-- Isolate the Honeypot from personal devices and sensitive internal networks.
+- NIST Special Publication 800-86.
+- RFC 3227: Guidelines for Evidence Collection and Archiving.
+
+These references provide guidance for designing the evidence collection, examination, analysis, preservation, and reporting processes.
+
+### 7.1 NIST SP 800-86
+
+**Reference:** Guide to Integrating Forensic Techniques into Incident Response.
+
+NIST SP 800-86 describes a four-phase digital forensic process:
+
+1. **Collection:** Identifying, acquiring, labeling, and preserving relevant data.
+2. **Examination:** Processing collected data and extracting relevant information while preserving its integrity.
+3. **Analysis:** Interpreting examination results to derive useful information.
+4. **Reporting:** Documenting findings, methods, and investigation results.
+
+The proposed project maps its components to these phases as follows:
+
+| NIST Phase | Project Components | Main Activities |
+|---|---|---|
+| Collection | Collector and Integrity Module | Acquire evidence, calculate hashes, and preserve collected artifacts |
+| Examination | Parser and Normalizer | Extract and standardize relevant information |
+| Analysis | Timeline and IOC Extraction Modules | Reconstruct activity and identify potentially relevant indicators |
+| Reporting | Flask Dashboard and ReportLab | Present investigation results and generate PDF reports |
+
+Infrastructure configuration, security controls, and tool preparation are considered project preparation activities. They are not presented as an additional phase in the four-phase NIST forensic process.
+
+### 7.2 RFC 3227
+
+**Reference:** Guidelines for Evidence Collection and Archiving.
+
+RFC 3227 provides guidance on collecting and archiving evidence during security incidents.
+
+Relevant principles include:
+
+- Following an appropriate order of volatility when collecting evidence.
+- Minimizing changes to the data during evidence acquisition.
+- Recording collection procedures and timestamps.
+- Documenting clock differences and using clear time references.
+- Performing evidence collection before analysis.
+- Maintaining evidence-handling and chain-of-custody records.
+- Restricting access to archived evidence.
+- Protecting collected evidence against unauthorized modification.
+
+The project applies these principles to the collection and preservation of Cowrie-generated artifacts.
+
+The implementation will document evidence identifiers, source information, collection timestamps, SHA-256 hashes, transfers, verification results, and relevant access or handling activities.
+
+The project does not claim to perform a complete forensic acquisition of the EC2 instance's memory or disk. Its initial evidence scope focuses on Cowrie-generated logs, session recordings, and captured files.
+
+### 7.3 Evidence Integrity and Chain of Custody
+
+Evidence integrity is a central requirement of the proposed system.
+
+The following measures are planned:
+
+- Calculate SHA-256 hashes after evidence acquisition.
+- Generate a hash manifest for the acquired files.
+- Preserve acquired evidence separately from working copies.
+- Verify hashes after evidence transfer.
+- Verify evidence integrity before examination.
+- Record relevant evidence-handling operations.
+- Restrict access to preserved evidence.
+- Associate evidence artifacts with their corresponding investigation records.
+
+Hash verification helps detect changes to acquired evidence. Proper collection procedures, documentation, access controls, and evidence-handling records are also necessary to support traceability.
+
+These technical measures do not independently guarantee legal admissibility. Applicable legal and organizational requirements must be considered when handling evidence.
+
+## 8. Security Considerations
+
+The architecture must incorporate appropriate security controls to protect the Honeypot environment, forensic components, and collected evidence.
+
+### 8.1 Infrastructure Security
+
+- Restrict administrative SSH access to authorized source IP addresses.
 - Apply restrictive AWS Security Group rules.
+- Separate administrative access from attacker-facing Honeypot services.
+- Use IAM roles and least-privilege permissions for AWS resource access.
+- Protect AWS credentials and application secrets.
+- Restrict outbound network communication where appropriate to reduce the risk of abuse or unintended access to other systems.
+
+### 8.2 Honeypot Security
+
+- Run Cowrie under a dedicated non-root operating system user.
+- Isolate the Honeypot from personal devices and sensitive internal networks.
+- Avoid placing sensitive credentials or administrative files within the simulated environment.
+- Monitor the Honeypot host and its services.
+- Keep Cowrie and its dependencies maintained.
+
+### 8.3 Evidence Security
+
 - Keep Amazon S3 buckets private.
-- Use IAM permissions to control cloud resource access.
-- Protect sensitive credentials and configuration values.
-- Preserve original evidence files.
-- Record evidence hashes and relevant collection metadata.
-- Protect the dashboard with authentication before exposing it beyond a trusted environment.
+- Apply restrictive IAM permissions to evidence objects.
+- Enable server-side encryption for stored evidence.
+- Use secure connections for evidence transfers.
+- Apply S3 Versioning and appropriate Object Lock retention settings.
+- Record evidence access and handling activities.
+- Keep original evidence separate from processing copies.
 
-## 8. Deployment Considerations
+### 8.4 Application Security
 
-The initial deployment will use the following infrastructure:
+- Protect the Flask dashboard with authentication.
+- Enforce authorization for investigation and evidence access.
+- Use HTTPS when the application is accessed over a network.
+- Protect sensitive application configuration values.
+- Validate application inputs.
+- Avoid exposing private S3 credentials or unrestricted storage access to users.
 
-| Component | Deployment Environment |
+## 9. Deployment Considerations
+
+The initial deployment is planned around AWS EC2, Ubuntu Server 24.04 LTS, and Amazon S3.
+
+The exact distribution of processing components between the EC2 instance and a separate trusted processing environment will be finalized during implementation.
+
+The initial deployment plan is summarized below.
+
+| Component | Planned Deployment Environment |
 |---|---|
+| Ubuntu Server 24.04 LTS | AWS EC2 |
 | Cowrie Honeypot | AWS EC2 |
-| Ubuntu Server | AWS EC2 |
-| Evidence Collector | Python on the cloud server |
-| Digital Forensics Engine | Python development environment |
-| SQLite Database | Application environment |
-| Flask Dashboard | Development environment initially |
+| Evidence Collector | EC2 or a trusted collection environment with controlled access to Cowrie evidence |
+| Integrity Module | Collection environment, before evidence archival and processing |
+| Parser and Normalizer | Python-based trusted processing environment |
+| Timeline Module | Python-based trusted processing environment |
+| IOC Extraction Module | Python-based trusted processing environment |
+| SQLite Database | Trusted application environment |
+| Flask Dashboard | Development environment initially, with deployment to be determined |
+| ReportLab | Python application environment |
 | Evidence Storage | Amazon S3 |
+| Automated Tests | Development and testing environment |
 
-The exact distribution of processing components between the cloud server and development environment will be finalized during implementation.
+The implementation must ensure that evidence is hashed immediately after acquisition and before its transfer to cloud storage or use in forensic processing.
 
-## 9. Future Improvements
+Where processing is performed outside the EC2 instance, evidence must be transferred through a controlled process and verified before examination.
 
-After completing the initial implementation, the architecture may be extended with:
+## 10. Future Improvements
+
+After completing and validating the initial implementation, the architecture may be extended with additional capabilities, including:
 
 - MITRE ATT&CK technique mapping.
 - Threat intelligence integration.
-- Automated notifications.
+- Automated investigation notifications.
 - Advanced forensic analytics.
-- Additional Honeypot instances.
+- Deployment of additional Honeypot instances.
 - Wazuh integration.
-- Advanced visualization capabilities.
+- Advanced investigation visualization.
+- Additional evidence sources and analysis modules.
 
-These improvements are optional and will not be considered mandatory for the initial version.
+These improvements are optional extensions and are not mandatory requirements for the initial project version.
 
-## 10. Conclusion
+## 11. Conclusion
 
-The proposed architecture provides a modular foundation for integrating Honeypot technology, cloud infrastructure, and digital forensic analysis.
+The proposed architecture provides a modular foundation for integrating cloud infrastructure, Honeypot technology, and digital forensic investigation capabilities.
 
-By separating evidence collection, processing, storage, analysis, and presentation, the system will be easier to develop, test, maintain, and extend.
+By separating evidence acquisition, integrity verification, examination, analysis, storage, and presentation, the system establishes a structured workflow for handling Cowrie-generated digital evidence.
 
-This architecture will serve as the technical reference for the implementation phase.
+The combination of Python-based forensic processing, SHA-256 integrity verification, SQLite structured storage, Amazon S3 evidence archiving, and a Flask investigation dashboard provides the technical foundation for the planned implementation.
+
+This architecture will serve as the technical reference for the development, testing, and validation phases of the project.
+
+## 12. References
+
+1. National Institute of Standards and Technology (NIST).  
+   *SP 800-86: Guide to Integrating Forensic Techniques into Incident Response.*  
+   https://csrc.nist.gov/pubs/sp/800/86/final
+
+2. Brezinski, D., and Killalea, T.  
+   *RFC 3227: Guidelines for Evidence Collection and Archiving.*  
+   https://www.rfc-editor.org/rfc/rfc3227
+
+3. Cowrie Project.  
+   *Cowrie Documentation.*  
+   https://docs.cowrie.org/en/stable/README.html
+
+4. Amazon Web Services.  
+   *Amazon S3 Object Lock.*  
+   https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html
+
+5. Amazon Web Services.  
+   *AWS Identity and Access Management Documentation.*  
+   https://docs.aws.amazon.com/iam/
+
+6. Amazon Web Services.  
+   *Amazon EC2 Documentation.*  
+   https://docs.aws.amazon.com/ec2/
