@@ -221,3 +221,43 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+# ==========================================
+# Cloud Honeypot & Digital Forensics
+# ==========================================
+
+# Environment variables and secrets
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# AWS local configuration
+.aws/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+
+# Honeypot operational data
+cowrie/var/
+cowrie/log/
+cowrie/data/
+
+# Forensic evidence and collected artifacts
+evidence/
+collected-evidence/
+captured-files/
+
+# Local reports and generated artifacts
+*.tmp
+*.bak
+
+# IDE settings
+.vscode/
+
