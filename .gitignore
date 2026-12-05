@@ -261,3 +261,27 @@ captured-files/
 # IDE settings
 .vscode/
 
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# Local runtime data
+/data/
+
+# Generated reports
+/reports/output/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
