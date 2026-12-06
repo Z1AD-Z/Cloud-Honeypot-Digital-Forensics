@@ -1,0 +1,15 @@
+collector:                 # runs on EC2
+  cowrie_log_dir: /home/cowrie/cowrie/var/log/cowrie
+  cowrie_tty_dir: /home/cowrie/cowrie/var/lib/cowrie/tty
+  cowrie_downloads_dir: /home/cowrie/cowrie/var/lib/cowrie/downloads
+  s3_prefix: evidence/
+  hash_algorithm: sha256
+  manifest_name: manifest.sha256.json
+
+workstation:               # runs locally
+  original_dir: data/original   # verified downloads, never modified
+  working_dir: data/working     # controlled working copies for the Parser
+  database_path: data/forensics.db
+  reports_dir: reports/output
+
+timezone: UTC
